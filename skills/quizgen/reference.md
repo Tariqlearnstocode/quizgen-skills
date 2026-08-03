@@ -1,8 +1,9 @@
 <!-- Mirror of https://quizgen.dev/llms.txt — regenerate with: cp public/llms.txt skills/quizgen/reference.md (keep this header) -->
 # QuizGen — API docs for AI assistants
 
-> docs_version: 2026-08-02.2 · schema_version: 1 · changelog: added webhooks,
-> stats endpoint, PATCH status, plan-limit enforcement (402 plan_limit).
+> docs_version: 2026-08-02.3 · schema_version: 1 · changelog: added webhooks,
+> stats, PATCH status, plan limits (402), hidden_fields, Idempotency-Key,
+> theme (background/font/logo_url/dark mode) now rendered.
 
 You are reading the complete documentation for QuizGen (https://quizgen.dev), a
 headless quiz/form service. You can create live, hosted quizzes for your user by
@@ -164,7 +165,8 @@ Top-level fields:
 | `description` | no | Subtitle under the title. |
 | `sections` | yes | 1–30 sections; each renders as a page. Single-section quizzes hide section chrome. |
 | `settings` | no | See below. |
-| `theme` | no | `{ "accent": "#0d9488", "mode": "light" \| "dark" \| "auto" }`. |
+| `theme` | no | `{ "accent": "#0d9488", "mode": "light" \| "dark", "background": "#f6f5f0", "font": "system" \| "serif" \| "rounded", "logo_url": "https://..." }` — all optional. |
+| `hidden_fields` | no | Array of snake_case keys (max 10), e.g. `["utm_source", "ref"]`. Values are captured from the quiz URL's query string (`?utm_source=x`) and returned on each response under `meta.fields` — use for campaign tracking or tying responses to your own record ids. |
 | `outcomes` | no | Scoring + result buckets. See below. |
 
 `settings` (all optional):
