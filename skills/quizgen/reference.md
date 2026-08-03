@@ -1,9 +1,8 @@
 <!-- Mirror of https://quizgen.dev/llms.txt — regenerate with: cp public/llms.txt skills/quizgen/reference.md (keep this header) -->
-
 # QuizGen — API docs for AI assistants
 
-> docs_version: 2026-08-02 · schema_version: 1 · changelog: added sandbox mode
-> (create a quiz with no API key), hard rules, worked error example.
+> docs_version: 2026-08-02.2 · schema_version: 1 · changelog: added webhooks,
+> stats endpoint, PATCH status, plan-limit enforcement (402 plan_limit).
 
 You are reading the complete documentation for QuizGen (https://quizgen.dev), a
 headless quiz/form service. You can create live, hosted quizzes for your user by
@@ -77,8 +76,11 @@ Base URL: `https://quizgen.dev/api/v1`
 | GET | `/quizzes` | List the account's quizzes (id, slug, title, status, response_count). |
 | GET | `/quizzes/:id` | Fetch one quiz including its full `definition`. |
 | PUT | `/quizzes/:id` | Replace the definition. Bumps `definition_version`; existing responses keep the version they answered. |
+| PATCH | `/quizzes/:id` | Body `{"status": "live" \| "closed"}` — close or reopen the quiz. |
 | DELETE | `/quizzes/:id` | Soft-delete. The link stops working. |
 | GET | `/quizzes/:id/responses` | List responses. `?complete=true` filters to finished ones. Add `?format=csv` (or `Accept: text/csv`) for CSV. |
+| GET | `/quizzes/:id/stats` | `{views, started, finished, completion_rate, outcomes?}` — use this to answer "how's my quiz doing?". |
+| POST | `/quizzes/:id/webhook` | Body `{"url": "https://...", "secret": "..."}` sets a webhook; `{"url": null}` clears it. |
 
 ### Worked example: validation error → fix → success
 
@@ -110,9 +112,28 @@ HTTP 201:
 ```
 
 Error codes: `invalid_quiz` (422), `unauthorized` (401), `not_found` (404),
-`invalid_json` (400), `rate_limited` (429, sandbox creation only). Responding
-endpoints return `quiz_closed`/`quiz_full` (410) once a quiz is closed, past
-`close_at`, at `max_responses`, or (sandbox) expired/at its 10-response cap.
+`invalid_json` (400), `rate_limited` (429, sandbox creation only),
+`plan_limit` (402 — the account is at its live-quiz cap; close/delete a quiz
+or upgrade). Responding endpoints return `quiz_closed`/`quiz_full` (410) once
+a quiz is closed, past `close_at`, at `max_responses`, at the plan's monthly
+response cap, or (sandbox) expired/at its 10-response cap.
+
+## Webhooks
+
+`POST /quizzes/:id/webhook` with `{"url": "https://your-endpoint", "secret": "at-least-8-chars"}`.
+Every completed response then POSTs to your URL:
+
+```json
+{ "event": "response.completed",
+  "quiz": { "id": "qz_...", "slug": "x7km2p", "title": "..." },
+  "response": { "id": "rsp_...", "answers": { ... }, "outcome": "qualified",
+                "score": 7, "respondent_email": null,
+                "started_at": "...", "completed_at": "..." } }
+```
+
+If a `secret` was set, the request carries `X-QuizGen-Signature`: the
+HMAC-SHA256 hex of the raw body. Verify it before trusting the payload.
+Delivery retries twice on 5xx/network errors, then gives up.
 
 ## Quiz JSON schema (schema_version 1)
 
