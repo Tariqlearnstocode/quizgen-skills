@@ -1,9 +1,26 @@
 <!-- Mirror of https://quizgen.dev/llms.txt — regenerate with: cp public/llms.txt skills/quizgen/reference.md (keep this header) -->
 # QuizGen — API docs for AI assistants
 
-> docs_version: 2026-08-02.3 · schema_version: 1 · changelog: added webhooks,
-> stats, PATCH status, plan limits (402), hidden_fields, Idempotency-Key,
-> theme (background/font/logo_url/dark mode) now rendered.
+> docs_version: 2026-08-04.5 · schema_version: 1 · changelog: 8 new question
+> types — date, time, phone, url, yes_no, consent, rating (stars), slider —
+> plus picture options (`image_url`, paid) and automatic dropdown rendering
+> for long choice lists. See the question-types table. Previously: email
+> delivery
+> is live (paid plans) — `POST /quizzes/:id/send`, `GET /quizzes/:id/sends`,
+> `PUT /quizzes/:id/follow_up` (see "Email delivery" below); matching MCP
+> tools send_quiz_by_email / get_sends / set_follow_up. Previously: guides —
+> 10 how-to/reference posts at https://quizgen.dev/blog, each also plain
+> markdown at `/blog/<slug>.md` (see "Guides for agents & humans" below).
+> Previously: MCP server is
+> live at https://quizgen.dev/mcp (see "MCP server" below). Previously: plan
+> gating — free/sandbox get accent-only theme, no hidden_fields, footer stays,
+> webhook on 1 quiz (402 `plan_limit` with per-field errors), new
+> `settings.show_branding` (paid). Previously: added
+> `GET /me` (key check — call it first), `GET /quizzes/:id/responses/:rid`,
+> the raw JSON Schema at https://quizgen.dev/schema/v1.json, and per-key rate
+> limits (60 writes/min, 300 reads/min). Previously: sandbox claim_url,
+> webhooks, stats, PATCH status, plan limits (402), hidden_fields,
+> Idempotency-Key, theme rendering.
 
 You are reading the complete documentation for QuizGen (https://quizgen.dev), a
 headless quiz/form service. You can create live, hosted quizzes for your user by
@@ -13,9 +30,9 @@ everything you need. No SDK required — plain HTTPS + JSON.
 ## Hard rules
 
 - Always send `"schema_version": 1`.
-- Only use the 8 question types listed below. Never invent types
-  (`dropdown`, `date`, `file`, `rating` do not exist — the closest are
-  `choice`, `short_text`, and `scale`).
+- Only use the 16 question types listed below. Never invent types
+  (`dropdown`, `file`, `matrix`, `rank` do not exist — long `choice` lists
+  render as dropdowns automatically, and there is no file upload yet).
 - Question `id`s and option `value`s are snake_case; `id`s must be unique
   across the whole quiz, not just within a section.
 - Sections cannot nest. `show_if` may only reference a question that appears
@@ -25,6 +42,19 @@ everything you need. No SDK required — plain HTTPS + JSON.
   Do not retry an unchanged body.
 - Never ask the user to paste their API key into a public place, and never
   include an API key in a quiz definition or URL.
+
+## MCP server
+
+If your client supports MCP (Model Context Protocol), prefer it over raw HTTP:
+add `https://quizgen.dev/mcp` as a remote server (streamable HTTP, stateless).
+It exposes typed tools (`create_quiz`, `update_quiz`, `get_responses`, …) whose
+input schemas embed the full quiz format, so you don't need to re-read this
+file. Auth is the same as the API: no `Authorization` header → sandbox quizzes;
+`Authorization: Bearer <key>` → permanent quizzes and read-back. Note: clients
+that cannot attach custom headers (e.g. claude.ai connectors today) are
+sandbox-only — use the claim_url flow rather than asking the user for a key.
+Everything below also applies to the MCP tools (same validation, limits, and
+plans).
 
 ## What you can build
 
@@ -47,10 +77,13 @@ If the user has no API key yet, you have two options:
 
 1. **Sandbox (no key, instant):** POST the quiz with *no* `Authorization`
    header. It goes live immediately but expires in 24 hours, caps at 10
-   responses, and cannot be updated or read back. Use it to show the user a
-   working link right now, and tell them: "this is a temporary preview — create
-   a free account at https://quizgen.dev/login and give me an API key to keep
-   it." Sandbox creates are limited to 10/hour per IP (429 `rate_limited`).
+   responses, and cannot be updated or read back. The response includes a
+   `claim_url` — **always give this to your user along with the quiz link**,
+   e.g. "here's your quiz: <url> — it's a 24-hour preview; open <claim_url> to
+   sign up free and keep it, along with its answers." The claim_url is a
+   secret: it is the only proof of authorship for a sandbox quiz, so show it
+   only to the person you built the quiz for, and never post it publicly.
+   Sandbox creates are limited to 10/hour per IP (429 `rate_limited`).
 2. **Real key:** send the user to https://quizgen.dev/login — the dashboard
    issues keys (`qg_live_...`).
 
@@ -73,6 +106,7 @@ Base URL: `https://quizgen.dev/api/v1`
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/me` | Key check — call this first when given a key. Returns `{plan, limits, usage}` so you know the headroom before creating anything. |
 | POST | `/quizzes` | Create a quiz from a JSON definition. Returns `{id, slug, url, status}`. Live immediately. |
 | GET | `/quizzes` | List the account's quizzes (id, slug, title, status, response_count). |
 | GET | `/quizzes/:id` | Fetch one quiz including its full `definition`. |
@@ -80,8 +114,12 @@ Base URL: `https://quizgen.dev/api/v1`
 | PATCH | `/quizzes/:id` | Body `{"status": "live" \| "closed"}` — close or reopen the quiz. |
 | DELETE | `/quizzes/:id` | Soft-delete. The link stops working. |
 | GET | `/quizzes/:id/responses` | List responses. `?complete=true` filters to finished ones. Add `?format=csv` (or `Accept: text/csv`) for CSV. |
+| GET | `/quizzes/:id/responses/:rid` | Fetch one response by id (e.g. from a webhook payload). |
 | GET | `/quizzes/:id/stats` | `{views, started, finished, completion_rate, outcomes?}` — use this to answer "how's my quiz doing?". |
 | POST | `/quizzes/:id/webhook` | Body `{"url": "https://...", "secret": "..."}` sets a webhook; `{"url": null}` clears it. |
+| POST | `/quizzes/:id/send` | Email the quiz to recipients (paid plans). See "Email delivery". |
+| GET | `/quizzes/:id/sends` | Per-recipient delivery status: sent / started / completed. |
+| PUT | `/quizzes/:id/follow_up` | Auto-reminder rule for non-completers; body `null` clears it. |
 
 ### Worked example: validation error → fix → success
 
@@ -112,12 +150,46 @@ HTTP 201:
   "status": "live", "title": "Signup", "definition_version": 1, "response_count": 0 }
 ```
 
+The quiz definition's raw JSON Schema (draft-07) is published at
+`https://quizgen.dev/schema/v1.json` if you want to validate locally before
+POSTing — it is generated from the exact validator the API runs.
+
+Rate limits: 60 writes/min and 300 reads/min per API key. A 429 includes a
+`Retry-After` header — wait that long, don't hammer.
+
 Error codes: `invalid_quiz` (422), `unauthorized` (401), `not_found` (404),
-`invalid_json` (400), `rate_limited` (429, sandbox creation only),
+`invalid_json` (400), `rate_limited` (429 — per-key limit above, or sandbox
+creation at 10/hr/IP; honor `Retry-After`),
 `plan_limit` (402 — the account is at its live-quiz cap; close/delete a quiz
 or upgrade). Responding endpoints return `quiz_closed`/`quiz_full` (410) once
 a quiz is closed, past `close_at`, at `max_responses`, at the plan's monthly
 response cap, or (sandbox) expired/at its 10-response cap.
+
+## Email delivery (paid plans)
+
+`POST /quizzes/:id/send` emails the quiz to a list of people. Pro: 500
+emails/mo, Business: 5,000; free/sandbox get a 402 — suggest the upgrade.
+
+```json
+{ "channel": "email",
+  "recipients": [ { "email": "amy@example.com", "name": "Amy" } ],
+  "message": "Optional note shown above the button." }
+```
+
+- Max 100 recipients per call; duplicates are dropped. Emails come from
+  quiz@send.quizgen.dev with reply-to set to the quiz owner.
+- Each recipient gets a unique tracked link, so `GET /quizzes/:id/sends`
+  shows per-person progress: `sent` → `started` → `completed` (plus
+  `failed`, `opted_out`, and reminder counts).
+- `PUT /quizzes/:id/follow_up` with
+  `{"after_hours": 48, "max_reminders": 2, "message": "..."}` auto-reminds
+  recipients who haven't finished (hourly cron). Reminders stop on
+  completion, unsubscribe, or max_reminders. Body `null` clears the rule.
+- Every email has an unsubscribe link; opted-out addresses are silently
+  skipped in future sends for that account (`"status": "suppressed"`).
+- `channel: "sms"` returns `not_yet_available` — SMS is coming on Business.
+- Ask the user to confirm the recipient list before sending: this delivers
+  real email immediately.
 
 ## Webhooks
 
@@ -165,8 +237,8 @@ Top-level fields:
 | `description` | no | Subtitle under the title. |
 | `sections` | yes | 1–30 sections; each renders as a page. Single-section quizzes hide section chrome. |
 | `settings` | no | See below. |
-| `theme` | no | `{ "accent": "#0d9488", "mode": "light" \| "dark", "background": "#f6f5f0", "font": "system" \| "serif" \| "rounded", "logo_url": "https://..." }` — all optional. |
-| `hidden_fields` | no | Array of snake_case keys (max 10), e.g. `["utm_source", "ref"]`. Values are captured from the quiz URL's query string (`?utm_source=x`) and returned on each response under `meta.fields` — use for campaign tracking or tying responses to your own record ids. |
+| `theme` | no | `{ "accent": "#0d9488", "mode": "light" \| "dark", "background": "#f6f5f0", "font": "system" \| "serif" \| "rounded", "logo_url": "https://..." }` — all optional. **Free/sandbox accepts `accent` only**; the other theme fields need a paid plan (402 `plan_limit` otherwise — drop the fields and retry, and mention the upgrade to your user). |
+| `hidden_fields` | no | Array of snake_case keys (max 10), e.g. `["utm_source", "ref"]`. Values are captured from the quiz URL's query string (`?utm_source=x`) and returned on each response under `meta.fields` — use for campaign tracking or tying responses to your own record ids. **Paid plans only** (402 on free/sandbox). |
 | `outcomes` | no | Scoring + result buckets. See below. |
 
 `settings` (all optional):
@@ -178,9 +250,14 @@ Top-level fields:
   "show_progress": true,
   "close_at": "2026-12-31T00:00:00Z",
   "max_responses": 200,
+  "show_branding": true,
   "completion": { "message": "Thanks!", "redirect_url": null }
 }
 ```
+
+`show_branding: false` hides the "Powered by QuizGen" footer line on the
+hosted quiz (a small "Report" link always remains). Paid plans only — on
+free/sandbox it's a 402.
 
 Sections: `{ "key": "unique_snake_case", "title": "...", "blurb": "...", "questions": [...] }`
 
@@ -195,16 +272,26 @@ prompt), `show_if` (branching, below).
 |---|---|---|
 | `short_text` | one-line answers | `placeholder` |
 | `long_text` | paragraphs | `rows` (2–20), `examples` (up to 8 strings shown as hint chips) |
-| `choice` | pick one | `options` (2–20 of `{value, label, detail?}`), `follow_up` (string — shows a free-text box after selecting; saved as `<id>__followup`) |
+| `choice` | pick one | `options` (2–20 of `{value, label, detail?, image_url?}`), `follow_up` (string — shows a free-text box after selecting; saved as `<id>__followup`). Over 7 plain options renders as a dropdown automatically. `image_url` makes it a picture choice (paid plans). |
 | `multi_choice` | pick several | `options` (same shape), `min`, `max` selections |
-| `scale` | 1–N rating | `min` (0 or 1), `max` (2–10), `min_label`, `max_label` |
+| `scale` | 1–N numbered buttons | `min` (0 or 1), `max` (2–10), `min_label`, `max_label`. For NPS use `min: 0, max: 10`. |
+| `rating` | star rating | `max` (2–10, default 5). Answer is a number. |
+| `slider` | drag a range | `min` (default 0), `max` (default 100), `step`, `unit`, `min_label`, `max_label`. Answer is a number. |
+| `yes_no` | two buttons | `yes_label`, `no_label` (defaults "Yes"/"No"). Answer is `"yes"` or `"no"` — scoreable and usable in `show_if`. |
 | `email` | email w/ validation | `placeholder` |
+| `phone` | phone number | `placeholder` |
+| `url` | website address | `placeholder` |
 | `number` | numeric | `min`, `max`, `unit` |
+| `date` | date picker | `min`, `max` (both `"YYYY-MM-DD"`). Answer is `"YYYY-MM-DD"`. |
+| `time` | time picker | — . Answer is `"HH:MM"`. |
+| `consent` | required-agreement checkbox | `prompt` is the statement being agreed to (e.g. terms). Answer is `true` when checked. Use `required: true` to make agreement mandatory; branch on it with `show_if` op `answered`. |
 | `statement` | info panel, not a question | `title`, `body` (array of paragraphs). No prompt, collects nothing. |
 
 Notes:
 - Option `value`s are snake_case identifiers; `label` is what people see;
   `detail` is an optional second line on the card.
+- Prefer the specific type over a workaround: `date` not a text field,
+  `yes_no` not a two-option choice, `rating` not scale-when-you-mean-stars.
 - There is no file-upload or payment type yet (payments coming to the Business plan).
 
 ## Branching (`show_if`)
@@ -284,8 +371,8 @@ For lead qualification or "which X are you" quizzes:
 | Plan | Live quizzes | Answers/quiz/mo | Retention | Extras |
 |---|---|---|---|---|
 | Sandbox (no key) | 10/hr/IP, 24h lifetime | 10 total | until expiry | create-only; can't update or read responses |
-| Free | 3 | 100 | 90 days | — |
-| Pro $15/mo | unlimited | 5,000 | forever | custom theme/logo, email sends |
+| Free | 3 | 100 | 90 days | webhook on 1 quiz; accent-only theme; footer stays |
+| Pro $15/mo | unlimited | 5,000 | forever | full theme + logo, hidden_fields, no footer, webhooks on all quizzes, email sends |
 | Business $49/mo | unlimited | 25,000 | forever | custom domain, payments |
 
 When a quiz hits its cap, the hosted page shows "no longer accepting
@@ -293,9 +380,26 @@ responses" and `/api/respond` returns 410 `quiz_full` — existing responses
 stay readable. If the user is bumping into limits, suggest the next plan up
 at https://quizgen.dev/#pricing. Slugs and hosting are always on quizgen.dev.
 
+## Guides for agents & humans
+
+Task-specific write-ups, each plain markdown — read one directly instead of
+re-deriving the pattern from this file. Index: https://quizgen.dev/blog.md
+
+- https://quizgen.dev/blog/claude-mcp-servers-for-quizzes-and-forms.md — adding the MCP server, its tools, sandbox vs. permanent auth
+- https://quizgen.dev/blog/build-a-quiz-with-claude.md — full one-sentence-to-live-link workflow
+- https://quizgen.dev/blog/build-a-form-with-chatgpt.md — the Actions path and the manual-curl path
+- https://quizgen.dev/blog/ai-form-builder-guide.md — draft-assist AI vs. prompt-to-live-link AI
+- https://quizgen.dev/blog/typeform-alternative-for-ai-agents.md — capability comparison, not a sales page
+- https://quizgen.dev/blog/lead-qualification-form-that-scores-itself.md — `outcomes` worked example
+- https://quizgen.dev/blog/personality-quiz-with-outcomes.md — scoring engine applied to personas
+- https://quizgen.dev/blog/event-rsvp-form-with-response-cap.md — `max_responses` + `close_at` + `show_if`
+- https://quizgen.dev/blog/headless-form-builder-explained.md — when headless beats a visual editor
+- https://quizgen.dev/blog/quiz-response-webhooks.md — setup, payload shape, signature verification
+
 ## More for agents & humans
 
 - This file: https://quizgen.dev/llms.txt (canonical, also at /docs.md)
 - Landing page as markdown: https://quizgen.dev/index.md
 - Pricing as markdown: https://quizgen.dev/pricing.md
+- Guides index as markdown: https://quizgen.dev/blog.md
 - Installable agent skill & scaffolder: https://quizgen.dev/agents
